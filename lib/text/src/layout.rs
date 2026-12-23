@@ -20,7 +20,7 @@ use std::{
 
 use smallvec::SmallVec;
 use stencil_math::{Rect, Vec2};
-use unicode_bidi::{BidiInfo, Level};
+use unicode_bidi::Level;
 
 use crate::{
 	bidi::{self, Direction, Reset},
@@ -3809,15 +3809,9 @@ fn with_controls(
 /// over the processed `text`, and marks white space for rule L1.
 fn assign_levels(clusters: &mut [Cluster], starts: &[u32], text: &str, base: Level) {
 	let _span = tracing::trace_span!("bidi_levels", bytes = text.len()).entered();
-	let info = BidiInfo::new(text, Some(base));
-	for (cluster, &[start, end]) in clusters.iter_mut().zip(starts.array_windows()) {
-		let at = start as usize;
-		if end > start && at < info.levels.len() {
-			cluster.level = info.levels[at].number();
-			cluster.white = bidi::is_white(info.original_classes[at]);
-		} else {
-			cluster.level = base.number();
-		}
+	for (cluster, (level, white)) in clusters.iter_mut().zip(bidi::resolve(text, starts, base)) {
+		cluster.level = level;
+		cluster.white = white;
 	}
 }
 

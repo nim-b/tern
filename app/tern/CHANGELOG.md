@@ -16,6 +16,7 @@ versions (`src/changelog.rs`).
 ### Fixed
 
 - Persian, Arabic and Hebrew paragraphs and lists in chats and Markdown read from the left with their punctuation out of place; they now start from the right
+- Persian, Arabic and Hebrew showed letters in reverse order in terminals; each row now reads in the right order, and copying it still gives the text as printed
 
 ## 1.0.4
 
