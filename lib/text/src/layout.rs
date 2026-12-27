@@ -20,7 +20,6 @@ use std::{
 
 use smallvec::SmallVec;
 use stencil_math::{Rect, Vec2};
-use unicode_bidi::Level;
 
 use crate::{
 	bidi::{self, Direction, Reset},
@@ -104,7 +103,8 @@ pub enum EllipsisAt {
 	Path,
 }
 
-/// CSS `text-align`, physical (callers map `start` / `end` by direction).
+/// CSS `text-align`. Callers map `start` / `end` by direction, but for lines
+/// that each have their own ([`Direction::Auto`]).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum Align {
 	/// Start of the line.
@@ -114,6 +114,10 @@ pub enum Align {
 	Center,
 	/// End of the line.
 	Right,
+	/// The side each line starts from.
+	Start,
+	/// The side each line ends on.
+	End,
 }
 
 /// Line-relative `vertical-align` of an atomic inline box.
@@ -569,7 +573,7 @@ impl PartialEq for Paragraph {
 			&& stops.len() == o_stops.len()
 			&& breaks == o_breaks
 			&& lines.iter().zip(o_lines).all(|(a, b)| {
-				let Line { y, height, baseline, width, stops, runs, boxes } = a;
+				let Line { y, height, baseline, width, stops, runs, boxes, rtl } = a;
 				let Line {
 					y: ob_y,
 					height: ob_height,
@@ -578,11 +582,13 @@ impl PartialEq for Paragraph {
 					stops: ob_stops,
 					runs: ob_runs,
 					boxes: ob_boxes,
+					rtl: ob_rtl,
 				} = b;
 				y == ob_y
 					&& height == ob_height
 					&& baseline == ob_baseline
 					&& width == ob_width
+					&& rtl == ob_rtl
 					&& stops == ob_stops
 					&& runs.len() == ob_runs.len()
 					&& boxes.len() == ob_boxes.len()
@@ -613,6 +619,8 @@ pub struct Line {
 	pub runs:     SmallVec<[GlyphRun; 1]>,
 	/// Atomic inline boxes on this line.
 	pub boxes:    Vec<PlacedBox>,
+	/// Right-to-left base direction.
+	pub rtl:      bool,
 }
 
 /// Consecutive glyphs of one span in one font instance.
@@ -1079,6 +1087,9 @@ struct Prepared {
 	first_text:   Option<usize>,
 	/// Paragraph embedding level when the text has bidi content.
 	level:        Option<u8>,
+	/// The level of each line up to a line break, by its first cluster, when
+	/// lines have their own ([`Direction::Auto`]).
+	line_levels:  Vec<(u32, u8)>,
 	/// Writing axes the text was shaped in.
 	writing_mode: WritingMode,
 	/// Device px per CSS px the text was shaped for
@@ -1818,9 +1829,16 @@ impl Prepared {
 		let level = bidi_text
 			.as_deref()
 			.map_or(base, |text| bidi::base_level(text, direction));
+		let mut line_levels = Vec::new();
 		if let Some(base) = level {
 			let text = bidi_text.as_deref().unwrap_or(&text);
-			assign_levels(&mut clusters, &bidi_starts, text, base);
+			if direction == Direction::Auto {
+				let (resolved, lines) = bidi::resolve_auto(text, &bidi_starts);
+				assign_levels(&mut clusters, resolved);
+				line_levels = lines;
+			} else {
+				assign_levels(&mut clusters, bidi::resolve(text, &bidi_starts, base));
+			}
 		}
 		let text_clusters = clusters.len() - non_text;
 		let mut prepared = Self {
@@ -1838,7 +1856,11 @@ impl Prepared {
 			white_space: para.white_space,
 			plain: non_text == 0 && !has_tabs && !forced,
 			first_text,
-			level: level.map(|base| base.number()),
+			level: line_levels
+				.first()
+				.map(|&(_, level)| level)
+				.or_else(|| level.map(|base| base.number())),
+			line_levels,
 			writing_mode: para.writing_mode,
 			device: fonts.device_scale(),
 		};
@@ -3436,7 +3458,8 @@ impl Prepared {
 			};
 
 			let stops_start = paragraph.stops.len() as u32;
-			if let Some(level) = self.level {
+			if let Some(level) = self.line_level(range.start) {
+				line.rtl = level % 2 == 1;
 				self.line_bidi(
 					&mut bidi_line,
 					level,
@@ -3610,10 +3633,12 @@ impl Prepared {
 			.filter(|w| w.is_finite())
 			.unwrap_or(paragraph.width);
 		// Where a line `width` wide starts in a line box `room` wide.
-		let offset_for = |room: f32, width: f32| match para.align {
-			Align::Left => 0.0,
+		let offset_for = |room: f32, width: f32, rtl: bool| match para.align {
 			Align::Center => ((room - width) * 0.5).max(0.0),
 			Align::Right => (room - width).max(0.0),
+			Align::Start if rtl => (room - width).max(0.0),
+			Align::End if !rtl => (room - width).max(0.0),
+			Align::Left | Align::Start | Align::End => 0.0,
 		};
 		for (number, line) in paragraph.lines.iter_mut().enumerate() {
 			let stops = &line.stops;
@@ -3621,11 +3646,11 @@ impl Prepared {
 			// the band; its content's right edge is the paragraph's width.
 			let offset = match line_bands.get(number) {
 				Some(&(left, room)) => {
-					let offset = left + offset_for(room, line.width);
+					let offset = left + offset_for(room, line.width, line.rtl);
 					paragraph.width = paragraph.width.max(offset + line.width);
 					offset
 				},
-				None => offset_for(container, line.width),
+				None => offset_for(container, line.width, line.rtl),
 			};
 			if offset == 0.0 {
 				continue;
@@ -3653,9 +3678,10 @@ impl Prepared {
 		if flat.capacity() <= MAX_KEPT_GLYPHS {
 			fonts.placed = flat;
 		}
-		let caret_x = line_bands
-			.first()
-			.map_or_else(|| offset_for(container, 0.0), |&(left, room)| left + offset_for(room, 0.0));
+		let caret_x = line_bands.first().map_or_else(
+			|| offset_for(container, 0.0, false),
+			|&(left, room)| left + offset_for(room, 0.0, false),
+		);
 		paragraph.empty_caret = (caret_x, first_strut.map_or_default(|(_, (a, b))| a + b));
 		self.trim_box(&mut paragraph, para.trim, edge_scales);
 		paragraph.block_size = if paragraph.lines.is_empty() {
@@ -3664,6 +3690,17 @@ impl Prepared {
 			paragraph.height
 		};
 		paragraph
+	}
+
+	/// The level of the line that starts at cluster `start`.
+	fn line_level(&self, start: usize) -> Option<u8> {
+		let next = self
+			.line_levels
+			.partition_point(|&(first, _)| first as usize <= start);
+		match next.checked_sub(1) {
+			Some(line) => Some(self.line_levels[line].1),
+			None => self.level,
+		}
 	}
 
 	/// Applies `trim` ([`TextBoxTrim`]) to the built `paragraph`: the
@@ -3909,11 +3946,11 @@ fn with_controls(
 	(out, moved)
 }
 
-/// Gives every cluster its embedding level in a paragraph of level `base`
-/// over the processed `text`, and marks white space for rule L1.
-fn assign_levels(clusters: &mut [Cluster], starts: &[u32], text: &str, base: Level) {
-	let _span = tracing::trace_span!("bidi_levels", bytes = text.len()).entered();
-	for (cluster, (level, white)) in clusters.iter_mut().zip(bidi::resolve(text, starts, base)) {
+/// Gives every cluster its `resolved` embedding level, and marks white space
+/// for rule L1.
+fn assign_levels(clusters: &mut [Cluster], resolved: impl IntoIterator<Item = (u8, bool)>) {
+	let _span = tracing::trace_span!("bidi_levels", clusters = clusters.len()).entered();
+	for (cluster, (level, white)) in clusters.iter_mut().zip(resolved) {
 		cluster.level = level;
 		cluster.white = white;
 	}
@@ -4434,7 +4471,8 @@ impl Paragraph {
 		if let Some(caret) = next {
 			return Some((caret.1, caret.2 as usize));
 		}
-		let forward = right != self.rtl;
+		let rtl = self.lines[line].rtl;
+		let forward = right != rtl;
 		let target = if forward {
 			Some(line + 1).filter(|&next| next < self.lines.len())
 		} else {
@@ -4453,7 +4491,7 @@ impl Paragraph {
 			.iter()
 			.find(|caret| (caret.1, caret.2) == want && want != here)
 			.or_else(|| {
-				if forward == self.rtl {
+				if forward == self.lines[target].rtl {
 					carets.iter().rev().find(other)
 				} else {
 					carets.iter().find(other)

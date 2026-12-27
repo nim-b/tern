@@ -7,7 +7,9 @@
 //! here: [`base_level`] returns `None` and layout keeps its plain
 //! left-to-right path.
 
-use unicode_bidi::{BidiClass, BidiInfo, Level};
+use std::ops::Range;
+
+use unicode_bidi::{BidiClass, BidiInfo, Level, bidi_class};
 
 /// Base direction of a paragraph (CSS `direction`, HTML `dir`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -17,9 +19,12 @@ pub enum Direction {
 	Ltr,
 	/// Right to left.
 	Rtl,
-	/// The way the text itself reads ([`stencil_i18n::reads_rtl`]; left to
-	/// right without a letter): HTML `dir=auto`, but a leading name does not
-	/// turn prose that mostly reads the other way.
+	/// Each line, up to a line break, the way its text reads
+	/// ([`stencil_i18n::reads_rtl`]; without a letter as the line before it,
+	/// the first left to right): CSS `unicode-bidi: plaintext`, but a leading
+	/// name does not turn prose that mostly reads the other way, and a line
+	/// that reads right to left keeps its left-to-right stretches
+	/// ([`ltr_chunks`]) whole.
 	Auto,
 	/// CSS `unicode-bidi: bidi-override` left to right: logical order, every
 	/// run shaped left to right (cell grids such as terminals).
@@ -28,10 +33,15 @@ pub enum Direction {
 
 impl Direction {
 	/// Whether a paragraph of `text` in this direction reads right to left
-	/// (`Auto`: whether its prose does), for
+	/// (`Auto`: whether its first line does), for
 	/// mapping `text-align: start` / `end`.
 	pub fn resolves_rtl(self, text: &str) -> bool {
 		base_level(text, self).is_some_and(|level| level.is_rtl())
+	}
+
+	/// Whether the lines of `text` may read in different directions.
+	pub fn varies(self, text: &str) -> bool {
+		self == Self::Auto && text.contains('\n') && has_rtl(text)
 	}
 }
 
@@ -65,10 +75,9 @@ fn has_rtl(text: &str) -> bool {
 	// Every such character is U+0590 or above, whose UTF-8 lead byte is 0xD6
 	// or more (continuation bytes stay below): plain text skips the lookups.
 	text.bytes().any(|b| b >= 0xd6)
-		&& text.chars().any(|c| {
-			c >= '\u{590}'
-				&& matches!(unicode_bidi::bidi_class(c), R | AL | AN | RLE | RLO | RLI | FSI)
-		})
+		&& text
+			.chars()
+			.any(|c| c >= '\u{590}' && matches!(bidi_class(c), R | AL | AN | RLE | RLO | RLI | FSI))
 }
 
 /// The paragraph embedding level of `text` laid out in `direction`; `None`
@@ -79,18 +88,199 @@ pub fn base_level(text: &str, direction: Direction) -> Option<Level> {
 		Direction::LtrOverride => None,
 		_ if !has_rtl(text) => None,
 		Direction::Ltr => Some(Level::ltr()),
-		Direction::Auto => Some(if stencil_i18n::reads_rtl(text) == Some(true) {
-			Level::rtl()
+		Direction::Auto => {
+			let first = text.split('\n').next().unwrap_or(text);
+			Some(level(stencil_i18n::reads_rtl(first) == Some(true)))
+		},
+	}
+}
+
+/// The paragraph level of text that reads right to left (`rtl`) or not.
+fn level(rtl: bool) -> Level {
+	if rtl { Level::rtl() } else { Level::ltr() }
+}
+
+/// [`resolve`] for [`Direction::Auto`]: what it gives for each cluster, and
+/// the level of each line by the index of its first cluster.
+pub fn resolve_auto(text: &str, starts: &[u32]) -> (Vec<(u8, bool)>, Vec<(u32, u8)>) {
+	let count = starts.len() - 1;
+	let mut clusters = Vec::with_capacity(count);
+	let mut lines = Vec::new();
+	let (mut at, mut rtl) = (0, false);
+	for line in text.split_inclusive('\n') {
+		rtl = stencil_i18n::reads_rtl(line).unwrap_or(rtl);
+		let base = level(rtl);
+		lines.push((clusters.len() as u32, base.number()));
+		// The line with its chunks isolated; where each control went in.
+		let mut isolated = String::new();
+		let mut controls = Vec::new();
+		if rtl {
+			let mut done = 0;
+			for chunk in ltr_chunks(line) {
+				for (to, control) in [(chunk.start, '\u{2066}'), (chunk.end, '\u{2069}')] {
+					isolated.push_str(&line[done..to]);
+					isolated.push(control);
+					controls.push(to);
+					done = to;
+				}
+			}
+			isolated.push_str(&line[done..]);
 		} else {
-			Level::ltr()
-		}),
+			isolated.push_str(line);
+		}
+		let info = BidiInfo::new(&isolated, Some(base));
+		let mut passed = 0;
+		while clusters.len() < count && (starts[clusters.len()] as usize) < at + line.len() {
+			let start = starts[clusters.len()] as usize - at;
+			let empty = starts[clusters.len() + 1] == starts[clusters.len()];
+			while controls
+				.get(passed)
+				.is_some_and(|&control| control <= start)
+			{
+				passed += 1;
+			}
+			let moved = start + passed * '\u{2066}'.len_utf8();
+			clusters.push(if empty {
+				(base.number(), false)
+			} else {
+				(info.levels[moved].number(), is_white(info.original_classes[moved]))
+			});
+		}
+		at += line.len();
+	}
+	let last = level(rtl).number();
+	if text.is_empty() || text.ends_with('\n') {
+		lines.push((clusters.len() as u32, last));
+	}
+	clusters.resize(count, (last, false));
+	(clusters, lines)
+}
+
+/// The stretches of `line`, which reads right to left, that would not keep
+/// their order without an isolate: left-to-right words with punctuation of
+/// their own at an end, such as `--help`, `/tmp` or `cd ../src/`.
+///
+/// Punctuation and brackets of the sentence around a stretch are not its own,
+/// except on a side of its own in a line written in two languages
+/// (`به‌روز کنم؟ / Upgrade?`).
+fn ltr_chunks(line: &str) -> Vec<Range<usize>> {
+	const SIDES: [&str; 2] = ["/", "|"];
+	/// Arguments of a command that hold no letter: `npm run dev --`.
+	const ARGS: [&str; 5] = ["--", ".", "..", "*", "~"];
+	let mut chunks = Vec::new();
+	// The stretch at hand, and whether it starts a side.
+	let mut chunk: Option<(Range<usize>, bool)> = None;
+	let mut side = false;
+	let mut close = |chunk: Option<(Range<usize>, bool)>, ends_side: bool| {
+		let Some((range, starts_side)) = chunk else {
+			return;
+		};
+		let range = if starts_side && ends_side {
+			range
+		} else {
+			own_text(line, range)
+		};
+		let text = &line[range.clone()];
+		let letter = |c: Option<char>| c.is_some_and(|c| bidi_class(c) == BidiClass::L);
+		let last = text.chars().next_back();
+		if !letter(text.chars().next()) || !(letter(last) || last.is_some_and(char::is_numeric)) {
+			chunks.push(range);
+		}
+	};
+	let mut at = 0;
+	for word in line.split_inclusive(char::is_whitespace) {
+		let start = at;
+		at += word.len();
+		let word = word.trim_end();
+		if word.is_empty() {
+			continue;
+		}
+		let end = start + word.len();
+		if SIDES.contains(&word) {
+			close(chunk.take(), true);
+			side = true;
+			continue;
+		}
+		let (mut ltr, mut other) = (false, false);
+		for c in word.chars() {
+			match bidi_class(c) {
+				BidiClass::L => ltr = true,
+				BidiClass::R
+				| BidiClass::AL
+				| BidiClass::AN
+				| BidiClass::LRI
+				| BidiClass::RLI
+				| BidiClass::FSI
+				| BidiClass::PDI => other = true,
+				_ => {},
+			}
+		}
+		if other {
+			close(chunk.take(), false);
+		} else if ltr {
+			match &mut chunk {
+				Some((range, _)) => range.end = end,
+				None => chunk = Some((start..end, side)),
+			}
+		} else if let Some((range, _)) = &mut chunk {
+			if ARGS.contains(&word) {
+				range.end = end;
+			}
+			// Signs and numbers between two words of a stretch are in it.
+			continue;
+		}
+		side = false;
+	}
+	close(chunk, true);
+	chunks
+}
+
+/// `range` of `line` without the punctuation, brackets and quotes at its ends
+/// that belong to the sentence around it.
+fn own_text(line: &str, range: Range<usize>) -> Range<usize> {
+	const PAIRS: [(char, char); 8] = [
+		('(', ')'),
+		('[', ']'),
+		('{', '}'),
+		('«', '»'),
+		('“', '”'),
+		('‘', '’'),
+		('"', '"'),
+		('\'', '\''),
+	];
+	let mut text = &line[range.clone()];
+	let mut start = range.start;
+	loop {
+		let before = text.len();
+		let ended = text.trim_end_matches(['.', ',', ':', ';', '!', '?', '…', '،', '؛', '؟']);
+		// Marks standing alone are a word of the stretch: `git add .`
+		if !ended.ends_with(char::is_whitespace) {
+			text = ended;
+		}
+		for (open, close) in PAIRS {
+			let opened = text.strip_prefix(open);
+			let closed = text.strip_suffix(close);
+			let inner = opened.and_then(|t| t.strip_suffix(close));
+			if let Some(inner) = inner.filter(|t| !t.contains([open, close])) {
+				start += open.len_utf8();
+				text = inner;
+			} else if let Some(rest) = opened.filter(|t| !t.contains(close)) {
+				start += open.len_utf8();
+				text = rest;
+			} else if let Some(rest) = closed.filter(|t| !t.contains(open)) {
+				text = rest;
+			}
+		}
+		if text.len() == before {
+			return start..start + text.len();
+		}
 	}
 }
 
 /// The direction of `c` when it is a strong character: a letter, not a digit,
 /// a mark or punctuation.
 pub fn strong(c: char) -> Option<Direction> {
-	match unicode_bidi::bidi_class(c) {
+	match bidi_class(c) {
 		BidiClass::L => Some(Direction::Ltr),
 		BidiClass::R | BidiClass::AL => Some(Direction::Rtl),
 		_ => None,
@@ -232,6 +422,41 @@ mod tests {
 		assert_eq!((ltr.levels, ltr.visual), (vec![0, 0, 0, 1, 1, 0], vec![0, 1, 2, 4, 3, 5]));
 		let rtl = order_cells("ab אב ", &starts, true);
 		assert_eq!((rtl.levels, rtl.visual), (vec![2, 2, 1, 1, 1, 1], vec![5, 4, 3, 2, 0, 1]));
+	}
+
+	#[test]
+	fn left_to_right_stretches_of_a_right_to_left_line_are_isolated() {
+		let chunks = |line: &str| -> Vec<String> {
+			ltr_chunks(line)
+				.into_iter()
+				.map(|range| line[range].to_owned())
+				.collect()
+		};
+		assert_eq!(chunks("با --help و /tmp ببین."), ["--help", "/tmp"]);
+		assert_eq!(chunks("اول cd ../src/ بعد git commit -m"), ["cd ../src/"]);
+		assert_eq!(chunks("اجرای npm run dev -- و git add . بعد"), [
+			"npm run dev --",
+			"git add ."
+		]);
+		assert_eq!(chunks("نسخهٔ 3.0-beta و C++."), ["3.0-beta", "C++"]);
+		assert_eq!(chunks("تابع foo() و (./run.sh)،"), ["foo()", "./run.sh"]);
+		assert!(chunks("از Ollama. و (gopls) 1.27.5!").is_empty(), "the sentence's own marks");
+		assert_eq!(chunks("به‌روز کنم؟ / Upgrade only gopls?"), ["Upgrade only gopls?"]);
+		assert!(chunks("بله، فقط FreeCAD / Yes, FreeCAD only").is_empty());
+	}
+
+	#[test]
+	fn auto_resolves_each_line() {
+		let text = "سلام\nab\n12\nשלום --x\n";
+		let starts: Vec<u32> = text
+			.char_indices()
+			.map(|(at, _)| at as u32)
+			.chain([text.len() as u32])
+			.collect();
+		let (clusters, lines) = resolve_auto(text, &starts);
+		assert_eq!(clusters.len(), starts.len() - 1);
+		assert_eq!(lines, [(0, 1), (5, 0), (8, 0), (11, 1), (20, 1)]);
+		assert_eq!(clusters[16].0, 2, "the dashes go with their letter");
 	}
 
 	#[test]

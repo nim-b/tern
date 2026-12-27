@@ -2175,7 +2175,8 @@ fn field_lines(ui: &Document, runs: &[Run], text: &str) -> Option<Vec<FieldLine>
 		h:     f32,
 		/// Its stops so far.
 		stops: Vec<(usize, f32)>,
-		/// The right edge of its last glyph.
+		/// The far edge of its last glyph: the right one, the left one of a
+		/// right-to-left letter.
 		right: f32,
 	}
 	fn close(open: Open, end: usize, lines: &mut Vec<FieldLine>) {
@@ -2213,6 +2214,9 @@ fn field_lines(ui: &Document, runs: &[Run], text: &str) -> Option<Vec<FieldLine>
 		};
 	let mut lines = Vec::new();
 	let mut open: Option<Open> = None;
+	let bidi = has_rtl(text);
+	// Whether the text at hand reads right to left: as its last letter does.
+	let mut rtl = false;
 	// Hidden characters before the line's first glyph.
 	let mut pending = Vec::new();
 	// The first of `drawn` not ending at or before the grapheme read.
@@ -2238,6 +2242,14 @@ fn field_lines(ui: &Document, runs: &[Run], text: &str) -> Option<Vec<FieldLine>
 		// Drawn with no width is drawn as nothing.
 		match at.filter(|g| g.w > 0.0) {
 			Some(g) => {
+				if bidi && let Some(way) = text[b..next].chars().find_map(stencil_ui::text::strong) {
+					rtl = way == stencil_ui::text::Direction::Rtl;
+				}
+				let (leading, trailing) = if rtl {
+					(g.x + g.w, g.x)
+				} else {
+					(g.x, g.x + g.w)
+				};
 				let mid = g.center().y;
 				if open
 					.as_ref()
@@ -2251,12 +2263,12 @@ fn field_lines(ui: &Document, runs: &[Run], text: &str) -> Option<Vec<FieldLine>
 					h:     g.h,
 					stops: std::mem::take(&mut pending)
 						.into_iter()
-						.map(|p| (p, g.x))
+						.map(|p| (p, leading))
 						.collect(),
-					right: g.x,
+					right: leading,
 				});
-				o.stops.push((b, g.x));
-				o.right = g.x + g.w;
+				o.stops.push((b, leading));
+				o.right = trailing;
 			},
 			None => match open.as_mut() {
 				Some(o) => o.stops.push((b, o.right)),
@@ -2852,6 +2864,15 @@ fn drawn(
 	}
 }
 
+/// Whether `text` holds a right-to-left letter, so that its characters may
+/// not be drawn in their order.
+fn has_rtl(text: &str) -> bool {
+	!text.is_ascii()
+		&& text
+			.chars()
+			.any(|c| stencil_ui::text::strong(c) == Some(stencil_ui::text::Direction::Rtl))
+}
+
 /// The start or `end` of the drawn line holding UTF-16 offset `at`. At a soft
 /// wrap the end stops before the break, so the caret stays on the line.
 /// `None` when layout cannot tell (the point lands on a prompt or ghost).
@@ -2863,7 +2884,33 @@ fn line_edge(
 	at: usize,
 	end: bool,
 ) -> Option<usize> {
-	let r = line_of(ui, runs, text, utf16_to_byte(text, at))?;
+	let from = utf16_to_byte(text, at);
+	let r = line_of(ui, runs, text, from)?;
+	if has_rtl(text) {
+		// Which side a line starts on is its own: walk its text instead.
+		let here = |b| {
+			line_of(ui, runs, text, b).is_some_and(|l| (l.center().y - r.center().y).abs() < r.h * 0.5)
+		};
+		let mut b = from;
+		if end {
+			while b < text.len() && !text[b..].starts_with('\n') {
+				let next = segment::next_grapheme(text, b);
+				if !here(next) {
+					break;
+				}
+				b = next;
+			}
+		} else {
+			while b > 0 {
+				let previous = segment::prev_grapheme(text, b);
+				if text[previous..].starts_with('\n') || !here(previous) {
+					break;
+				}
+				b = previous;
+			}
+		}
+		return Some(byte_to_utf16(text, b));
+	}
 	// The text's highlight has a rect per drawn line and per inline block on
 	// it (an `icon` span, such as an image chip's): this line spans them all.
 	let (left, right) = ui
@@ -2916,7 +2963,7 @@ fn vertical(
 fn line_of(ui: &Document, runs: &[Run], text: &str, b: usize) -> Option<gfx::Rect> {
 	let at = pos_of(ui, runs, b)?;
 	let next = segment::next_grapheme(text, b);
-	if next == b || text[b..].starts_with('\n') {
+	if next == b || text[b..].starts_with('\n') || has_rtl(text) {
 		return ui.caret_rect(at);
 	}
 	let glyph = *ui.text_rects(at, pos_of(ui, runs, next)?).first()?;
@@ -3972,6 +4019,7 @@ fn place_caret(ui: &mut Document, ed: &mut Ed, zoom: f32) {
 	if ui.parent(caret) != Some(flow) {
 		return;
 	}
+	let rtl_text = ed.drawn.as_ref().is_some_and(|d| has_rtl(&d.text));
 	let layout = ui.node(flow).layout();
 	let (border, padding) = (
 		Vec2::new(layout.border.left, layout.border.top),
@@ -3980,7 +4028,18 @@ fn place_caret(ui: &mut Document, ed: &mut Ed, zoom: f32) {
 	// A heading or inline formula can make this line taller than the field's
 	// own line. Center the beam in it, in layout space even mid-transform.
 	let p = match caret_place(ui, flow, caret).and_then(|r| ui.to_local(flow, r.x, r.center().y)) {
-		Some(mid) => mid - Vec2::new(0.0, ui.box_size(caret).h * 0.5),
+		Some(mid) => {
+			let beam = ui.box_size(caret);
+			// The start of a right-to-left line is the field's right edge, which
+			// would clip the beam.
+			let right = ui.client_size(flow).w + border.x - layout.padding.right;
+			let x = if rtl_text && mid.x <= right {
+				mid.x.min(right - beam.w)
+			} else {
+				mid.x
+			};
+			Vec2::new(x, mid.y - beam.h * 0.5)
+		},
 		None => border + padding + Vec2::new(0.0, beam_inset(ui, flow, caret)),
 	};
 	let at = p - border;

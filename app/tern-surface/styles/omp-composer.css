@@ -1785,6 +1785,7 @@
 		overflow: hidden;
 		text-overflow: ellipsis;
 		white-space: pre;
+		unicode-bidi: plaintext;
 	}
 	.sf-folded .sf-caption {
 		opacity: 1;

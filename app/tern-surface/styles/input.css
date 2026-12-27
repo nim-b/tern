@@ -88,6 +88,10 @@
 		user-select: text;
 		-webkit-user-select: text;
 	}
+	/* each line of prose starts from the side it reads from; code reads left to right */
+	:is(.sf-editor, .sf-input):not(.code) .sf-ed-text {
+		unicode-bidi: plaintext;
+	}
 	.sf-input .sf-ed-text {
 		white-space: pre;
 		overflow-wrap: normal;

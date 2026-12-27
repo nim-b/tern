@@ -5660,7 +5660,12 @@ pub fn set_direction(
 			&& para.span_style.orientation == text::TextOrientation::Upright)
 	{
 		para.direction = direction;
-		para.align = text_align(style, direction.resolves_rtl(text));
+		para.align = match style.keyword(Property::TextAlign) {
+			// Each line has its own direction.
+			None | Some(Keyword::Start) if direction.varies(text) => text::Align::Start,
+			Some(Keyword::End) if direction.varies(text) => text::Align::End,
+			_ => text_align(style, direction.resolves_rtl(text)),
+		};
 	}
 }
 

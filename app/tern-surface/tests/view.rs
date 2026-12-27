@@ -6846,6 +6846,67 @@ fn arrows_move_between_the_lines_the_text_is_drawn_on() {
 	assert_eq!(press(&mut pane, at("whereas"), up), None);
 }
 
+/// Each line of a draft is laid out in its own direction: the caret starts a
+/// right-to-left line at the field's right edge, unclipped, and Home and End
+/// reach the ends of the line in reading order.
+#[test]
+fn a_right_to_left_draft_keeps_its_caret_and_line_ends() {
+	let text = "Ollama را با --help اجرا کن\nplain english\nسلام دنیا\n";
+	let at = |s: &str| {
+		text[..text.find(s).expect("in the text")]
+			.encode_utf16()
+			.count()
+	};
+	let mut pane = Pane::new();
+	pane.app.ui.set_viewport(500.0, 600.0, 1.0);
+	pane.frame(json!([
+		["add", "dock", "s1", null, {"id": "dock", "k": "col", "c": [
+			{"id": "ed", "k": "editor", "p": {"text": text, "cursor": 0}},
+		]}],
+		["focus", "ed"],
+	]));
+	pane.sync();
+	let field = pane.app.ui.query_all(".sf-ed-text").expect("selector")[0];
+	let field = pane.app.ui.rect(field).raw();
+	let caret = |pane: &mut Pane, cursor: usize| {
+		pane.frame(json!([["set", "ed", {"cursor": cursor}]]));
+		pane.sync();
+		let el = pane.view.caret(&pane.app.ui).expect("caret drawn");
+		pane.app.ui.rect(el).raw()
+	};
+	let len = text.encode_utf16().count();
+	let (first, second, third) = (caret(&mut pane, 0), at("plain"), at("سلام"));
+	let right = field.x + field.w;
+	let middle = caret(&mut pane, at("با"));
+	let last = caret(&mut pane, second - 1);
+	assert!(last.x < middle.x && middle.x < first.x, "{last:?} {middle:?} {first:?}");
+	let english = caret(&mut pane, second);
+	assert!(english.x < field.x + 8.0 && english.y > first.y, "{english:?}");
+	let start = caret(&mut pane, third);
+	assert!(start.x > right - 8.0, "{start:?} starts at the right of {field:?}");
+	assert!(start.x + start.w <= right + 0.5, "{start:?} is inside {field:?}");
+	let empty = caret(&mut pane, len);
+	assert!(empty.x > right - 8.0 && empty.y > english.y, "{empty:?} follows the line above");
+
+	let press = |pane: &mut Pane, from: usize, op: EditOp<'_>| {
+		pane.frame(json!([["set", "ed", {"cursor": from}]]));
+		pane.sync();
+		pane
+			.view
+			.edit(&mut pane.app.ui, op)
+			.and_then(|e| e.event)
+			.map(|e| e["cursor"].as_u64().expect("a caret") as usize)
+	};
+	let start = EditOp::Command(EditCommand::MoveLineStart { extend: false });
+	let end = EditOp::Command(EditCommand::MoveLineEnd { extend: false });
+	assert_eq!(press(&mut pane, at("help"), start), Some(0));
+	assert_eq!(press(&mut pane, at("help"), end), Some(second - 1));
+	assert_eq!(press(&mut pane, at("english"), start), Some(second));
+	assert_eq!(press(&mut pane, at("english"), end), Some(third - 1));
+	assert_eq!(press(&mut pane, at("دنیا"), start), Some(third));
+	assert_eq!(press(&mut pane, at("دنیا"), end), Some(len - 1));
+}
+
 #[test]
 fn a_placeholder_given_as_spans_draws_their_styles_and_reads_as_plain_text() {
 	let mut pane = Pane::new();
