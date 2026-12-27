@@ -221,6 +221,15 @@ pub fn render(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted, pass: Pass) {
 	cx.ui.toggle_class(el, "char", wrap == Wrap::Char);
 	cx.ui
 		.toggle_class(el, "prose", p.str("measure") == Some("prose"));
+	// An ask's texts and rows (omp-panels.css) are laid out by their direction.
+	let ask = p
+		.str("role")
+		.is_some_and(|role| role.starts_with("omp.ask."));
+	cx.ui
+		.toggle_class(el, "rtl", ask && text::reads_rtl(&spans));
+	if ask {
+		spans = text::isolate_sides(spans);
+	}
 	let look = Look::of(p);
 	// Only a text citing something carries a look class.
 	let cited = spans.iter().any(|s| !s.cite.is_empty());

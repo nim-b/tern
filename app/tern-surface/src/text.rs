@@ -62,6 +62,9 @@ pub struct Span {
 	/// `running`, `done`, `stopped`) on a mention of it (`href`
 	/// `agent://<id>` or `job://<id>`, [`crate::kinds::md`]).
 	pub status: Option<String>,
+	/// Set on text laid out by itself, as HTML's `<bdi>` is: whether it reads
+	/// right to left ([`isolate_sides`]).
+	pub bdi:    Option<bool>,
 }
 
 /// A source a span cites (`TspCite`).
@@ -262,6 +265,7 @@ impl Span {
 				title:  o.get("title").and_then(Value::as_str).map(str::to_owned),
 				cite:   Cite::parse_all(o.get("cite")),
 				status: o.get("status").and_then(Value::as_str).map(str::to_owned),
+				bdi:    None,
 			}),
 			_ => None,
 		}
@@ -299,6 +303,49 @@ pub fn plain(spans: &[Span]) -> String {
 	spans.iter().map(|s| s.t.as_str()).collect()
 }
 
+/// Whether the prose of `spans`, code left out, reads right to left.
+pub fn reads_rtl(spans: &[Span]) -> bool {
+	let prose: String = spans
+		.iter()
+		.map(|s| if s.has("code") { " " } else { s.t.as_str() })
+		.collect();
+	stencil_i18n::reads_rtl(&prose) == Some(true)
+}
+
+/// Between the two languages of a line written in both.
+const SIDES: &str = " / ";
+
+/// `spans` with the sides that read against their line isolated.
+///
+/// In a line written in two languages (`به‌روز کنم؟ / Upgrade?`) each side then
+/// keeps its punctuation at its own end. A side that shares its words with
+/// other spans is left as it is.
+pub fn isolate_sides(spans: Vec<Span>) -> Vec<Span> {
+	if !spans.iter().any(|s| s.t.contains(SIDES)) {
+		return spans;
+	}
+	let line = reads_rtl(&spans);
+	let wordless = |spans: &[Span]| !spans.iter().any(|s| s.t.contains(char::is_alphanumeric));
+	let mut out = Vec::with_capacity(spans.len() + 2);
+	for (i, span) in spans.iter().enumerate() {
+		let sides = span.t.split(SIDES).count();
+		if sides == 1 || !span.cite.is_empty() || span.href.is_some() || span.has("code") {
+			out.push(span.clone());
+			continue;
+		}
+		for (n, side) in span.t.split(SIDES).enumerate() {
+			if n > 0 {
+				out.push(Span { t: SIDES.to_owned(), ..span.clone() });
+			}
+			let whole =
+				(n > 0 || wordless(&spans[..i])) && (n + 1 < sides || wordless(&spans[i + 1..]));
+			let bdi = stencil_i18n::reads_rtl(side).filter(|&rtl| whole && rtl != line);
+			out.push(Span { t: side.to_owned(), bdi, ..span.clone() });
+		}
+	}
+	out
+}
+
 /// Width of `spans` in cells.
 pub fn width(spans: &[Span]) -> usize {
 	spans.iter().map(Span::width).sum()
@@ -312,6 +359,7 @@ pub fn render(ui: &mut Document, parent: NodeId, spans: &[Span]) {
 		&& !matches!(span.fx.as_str(), "shimmer" | "pulse")
 		&& span.href.is_none()
 		&& span.title.is_none()
+		&& span.bdi.is_none()
 		&& tokens::theme_color(&span.s).is_none()
 	{
 		ui.set_text(parent, &span.t);
@@ -527,12 +575,22 @@ fn append_run(ui: &mut Document, parent: NodeId, spans: &[Span], i: usize) -> No
 	let classes = tokens::span_classes(&span.s);
 	let fx = matches!(span.fx.as_str(), "shimmer" | "pulse");
 	let theme = tokens::theme_color(&span.s);
-	if classes.is_empty() && !fx && span.href.is_none() && span.title.is_none() && theme.is_none() {
+	if classes.is_empty()
+		&& !fx
+		&& span.href.is_none()
+		&& span.title.is_none()
+		&& span.bdi.is_none()
+		&& theme.is_none()
+	{
 		return ui.append_text(parent, &span.t);
 	}
 	let el = ui.create(Tag::Span);
 	for class in &classes {
 		ui.add_class(el, tokens::class(class));
+	}
+	if let Some(rtl) = span.bdi {
+		ui.add_class(el, "sf-bdi");
+		ui.toggle_class(el, "rtl", rtl);
 	}
 	if let Some((before, after)) = icon_gaps(spans, i) {
 		if before {
@@ -966,6 +1024,24 @@ pub fn clamp_lines(spans: &[Span], cols: usize, lines: usize, wrap: Wrap) -> Vec
 #[cfg(test)]
 mod tests {
 	use super::*;
+
+	#[test]
+	fn a_side_that_reads_against_its_line_is_isolated() {
+		let sides = |spans: &[&str]| -> Vec<(String, Option<bool>)> {
+			isolate_sides(spans.iter().map(|t| Span::plain(t)).collect())
+				.into_iter()
+				.filter(|s| s.bdi.is_some())
+				.map(|s| (s.t, s.bdi))
+				.collect()
+		};
+		assert_eq!(
+			sides(&["فقط gopls را به‌روز کنم؟ / Upgrade only gopls?", " *"]),
+			[("Upgrade only gopls?".to_owned(), Some(false))]
+		);
+		assert_eq!(sides(&["Stop all of them? / توقف؟"]), [("توقف؟".to_owned(), Some(true))]);
+		assert_eq!(sides(&["Yes / No?"]), []);
+		assert_eq!(sides(&["بله / Upgrade ", "gopls", "?"]), [], "its words go on in the next span");
+	}
 
 	#[test]
 	fn positions_split_off_paths() {

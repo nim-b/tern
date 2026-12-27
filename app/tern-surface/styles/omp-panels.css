@@ -2739,6 +2739,16 @@
 		gap: 24px;
 		padding: 6px 12px 4px;
 	}
+	/* an ask's texts and options that read right to left (`text::reads_rtl`) start from the right,
+	   and a folded question takes its mark and answer along; code keeps its own order */
+	:is(.sf-text[data-role^='omp.ask.'], .sf-list[data-role='omp.ask.options']).rtl,
+	.sf-col[data-role='omp.ask.fold']:has(.sf-text[data-role='omp.ask.fold.question'].rtl) {
+		direction: rtl;
+	}
+	.sf-text[data-role^='omp.ask.'] .sf-t-code {
+		direction: ltr;
+		unicode-bidi: isolate;
+	}
 	.sf-col:is([data-role='omp.ask.form'], [data-role='omp.ask.card']) {
 		/* a list marker's column and, of it, the space omp writes after the marker, in the text's
 		   face; a list of ten items or more numbers in two digits, which take the wide column */
@@ -2785,12 +2795,12 @@
 				--ask-hang: var(--ask-hang-wide);
 			}
 			> .sf-text {
-				padding-left: var(--ask-hang);
+				padding-inline-start: var(--ask-hang);
 				> .sf-t-muted:first-child {
 					display: inline-block;
 					min-width: calc(var(--ask-hang) - var(--ask-hang-space));
 					white-space: nowrap;
-					margin-left: calc(0px - var(--ask-hang));
+					margin-inline-start: calc(0px - var(--ask-hang));
 					color: var(--t4);
 				}
 			}
@@ -2909,7 +2919,8 @@
 		.sf-list-slot {
 			gap: 2px;
 			> [data-role='omp.field'] {
-				margin: 0 12px 4px var(--ask-label-inset, 38px);
+				margin: 0 12px 4px;
+				margin-inline-start: var(--ask-label-inset, 38px);
 			}
 		}
 		.sf-item {
@@ -2919,14 +2930,15 @@
 			column-gap: 10px;
 			row-gap: 1px;
 			min-height: 36px;
-			padding: var(--ask-row-y) 12px var(--ask-row-y) var(--ask-label-inset, 38px);
+			padding: var(--ask-row-y) 12px;
+			padding-inline-start: var(--ask-label-inset, 38px);
 			border-radius: 10px;
 			/* the radio (a check is a rounded square): a ring until chosen, on the edge of the
 			   question's text (the row's 12px, as the question's) */
 			&::before {
 				content: '';
 				position: absolute;
-				left: 12px;
+				inset-inline-start: 12px;
 				top: calc(var(--ask-row-y) + (var(--ask-line) - var(--ask-mark)) / 2);
 				width: var(--ask-mark);
 				height: var(--ask-mark);
@@ -2968,7 +2980,7 @@
 			}
 			.sf-item-ic {
 				position: absolute;
-				left: 12px;
+				inset-inline-start: 12px;
 				top: calc(var(--ask-row-y) + (var(--ask-line) - var(--ask-mark)) / 2);
 				width: var(--ask-mark);
 				height: var(--ask-mark);
@@ -2984,6 +2996,10 @@
 		}
 		.sf-item-label {
 			flex: 0 1 auto;
+		}
+		/* a row keeps the list's side, its words their own order */
+		:is(.sf-item-label, .sf-item-detail, .sf-item-value) {
+			unicode-bidi: plaintext;
 		}
 		/* an answer typed in an option's place takes its label's type */
 		:is(.sf-item-label, .sf-item-field) {
@@ -3004,7 +3020,7 @@
 			}
 		}
 		.sf-item-value {
-			margin-left: auto;
+			margin-inline-start: auto;
 			height: 20px;
 			padding: 0 8px;
 			border-radius: 999px;

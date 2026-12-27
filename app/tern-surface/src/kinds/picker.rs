@@ -1678,6 +1678,7 @@ fn plain(t: &str) -> Span {
 		title:  None,
 		cite:   Vec::new(),
 		status: None,
+		bdi:    None,
 	}
 }
 

@@ -449,6 +449,14 @@
 	.sf-t-em {
 		font-style: italic;
 	}
+	/* text in the line's other direction, laid out by itself (`text::isolate_sides`) */
+	.sf-bdi {
+		direction: ltr;
+		unicode-bidi: isolate;
+		&.rtl {
+			direction: rtl;
+		}
+	}
 	.sf-t-strike {
 		text-decoration: line-through;
 	}

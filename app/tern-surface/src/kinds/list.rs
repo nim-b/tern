@@ -210,6 +210,7 @@ pub fn split_marks(spans: &[Span], marks: &[Range<usize>]) -> Vec<(bool, Vec<Spa
 			title:  span.title.clone(),
 			cite:   Vec::new(),
 			status: span.status.clone(),
+			bdi:    span.bdi,
 		};
 		match out.last_mut() {
 			Some((m, run)) if *m == marked => run.push(piece),
@@ -270,8 +271,15 @@ impl ItemData {
 	fn read(node: &Node) -> Self {
 		let p = Props(node.props());
 		let disabled = p.flag("disabled");
+		let mut label = p.text("label");
+		if p
+			.str("role")
+			.is_some_and(|role| role.starts_with("omp.ask."))
+		{
+			label = text::isolate_sides(label);
+		}
 		Self {
-			label: p.text("label"),
+			label,
 			detail: p.text("detail"),
 			value: p.text("value"),
 			icon: p.str("icon").map(str::to_owned),
@@ -980,6 +988,21 @@ fn render_list(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted) {
 	}
 	ui.toggle_class(dom.empty, "sf-hidden", !ids.is_empty() || ls.empty.is_empty());
 	ui.toggle_class(dom.scroller, "sf-hidden", ids.is_empty());
+	// An ask's options all hang their marks on the side their labels read from.
+	if p.str("role") == Some("omp.ask.options") {
+		let labels: Vec<Span> = ids
+			.iter()
+			.filter_map(|id| doc.get(id))
+			.filter(|n| n.kind() == Kind::Item)
+			.flat_map(|n| {
+				Props(n.props())
+					.text("label")
+					.into_iter()
+					.chain([Span::plain(" ")])
+			})
+			.collect();
+		ui.toggle_class(el, "rtl", text::reads_rtl(&labels));
+	}
 	let selected = p.str("selected");
 	if ls.selected.as_deref() != selected {
 		ls.selected = selected.map(str::to_owned);

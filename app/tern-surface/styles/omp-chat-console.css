@@ -4026,7 +4026,8 @@
 		min-height: 0;
 		column-gap: var(--sf-cw);
 		row-gap: 0;
-		padding: 3px 16px 3px var(--ask-label-inset);
+		padding: 3px 16px;
+		padding-inline-start: var(--ask-label-inset);
 		border-radius: 0;
 	}
 	:scope .sf-list[data-role='omp.ask.options'] .sf-item::before,
@@ -4034,7 +4035,7 @@
 		.sf-list[data-role='omp.ask.options']
 		.sf-item:is([data-tone='accent'], [data-tone='success'])::before {
 		content: '( )';
-		left: calc(3 * var(--sf-cw));
+		inset-inline-start: calc(3 * var(--sf-cw));
 		top: 3px;
 		width: auto;
 		height: auto;

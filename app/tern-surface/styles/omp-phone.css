@@ -405,12 +405,13 @@
 					align-items: flex-start;
 					min-height: 60px;
 					height: auto;
-					padding: 12px 14px 12px var(--ask-label-inset);
+					padding: 12px 14px;
+					padding-inline-start: var(--ask-label-inset);
 					border-radius: 18px;
 					/* the marker keeps the card row's own inset */
 					&::before,
 					.sf-item-ic {
-						left: 14px;
+						inset-inline-start: 14px;
 					}
 					/* Focus is neutral; the radio/check marker alone indicates an answer. */
 					&.sel,

@@ -3597,6 +3597,7 @@ fn draw_text(
 				title: None,
 				cite: Vec::new(),
 				status: None,
+				bdi: None,
 			};
 			let into = match paste_from {
 				Some(from) => {

@@ -1885,7 +1885,7 @@
 	}
 	:scope .sf-list[data-role='omp.ask.options'] .sf-item::before,
 	:scope .sf-list[data-role='omp.ask.options'] .sf-item .sf-item-ic {
-		left: 10px;
+		inset-inline-start: 10px;
 	}
 	:scope .sf-list[data-role='omp.ask.options'] .sf-item::before {
 		background: var(--bg-3);

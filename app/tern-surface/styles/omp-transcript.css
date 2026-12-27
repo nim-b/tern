@@ -2436,7 +2436,7 @@
 		cursor: pointer;
 		transition: background-color 0.15s var(--ease);
 		> :not(.sf-row[data-role='omp.ask.fold.head']) {
-			margin-left: 22px;
+			margin-inline-start: 22px;
 		}
 	}
 	.sf-col[data-role='omp.ask.fold']:hover {

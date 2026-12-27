@@ -1694,6 +1694,7 @@ fn file_span(chars: &[char], found: &Found) -> Span {
 		title:  None,
 		cite:   Vec::new(),
 		status: None,
+		bdi:    None,
 	}
 }
 
