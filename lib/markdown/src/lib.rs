@@ -307,8 +307,9 @@ pub enum Block<'a> {
 
 impl<'a> Block<'a> {
 	/// Whether the block's prose reads right to left: the side a list hangs its
-	/// markers on. Its first strong letter tells, passing over what is not
-	/// prose, such as code, math and image names.
+	/// markers on. Its first paragraph with prose tells
+	/// ([`stencil_i18n::reads_rtl`]), passing over what is none, such as code,
+	/// math and image names.
 	pub fn reads_rtl(&self) -> bool {
 		direction::block(self).unwrap_or(false)
 	}

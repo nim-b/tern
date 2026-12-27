@@ -17,7 +17,7 @@
 	.br {
 		display: block;
 	}
-	/* each block reads by its own first strong letter */
+	/* each block reads the way its own prose does */
 	:is(p, h1, h2, h3, h4, .li-t, th, td, dt, dd, .md-summary) {
 		unicode-bidi: plaintext;
 	}

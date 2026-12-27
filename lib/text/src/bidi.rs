@@ -17,8 +17,9 @@ pub enum Direction {
 	Ltr,
 	/// Right to left.
 	Rtl,
-	/// HTML `dir=auto`: the direction of the text's first strong character
-	/// (left to right without one).
+	/// The way the text itself reads ([`stencil_i18n::reads_rtl`]; left to
+	/// right without a letter): HTML `dir=auto`, but a leading name does not
+	/// turn prose that mostly reads the other way.
 	Auto,
 	/// CSS `unicode-bidi: bidi-override` left to right: logical order, every
 	/// run shaped left to right (cell grids such as terminals).
@@ -27,7 +28,7 @@ pub enum Direction {
 
 impl Direction {
 	/// Whether a paragraph of `text` in this direction reads right to left
-	/// (`Auto`: whether its first strong character is right to left), for
+	/// (`Auto`: whether its prose does), for
 	/// mapping `text-align: start` / `end`.
 	pub fn resolves_rtl(self, text: &str) -> bool {
 		base_level(text, self).is_some_and(|level| level.is_rtl())
@@ -78,13 +79,11 @@ pub fn base_level(text: &str, direction: Direction) -> Option<Level> {
 		Direction::LtrOverride => None,
 		_ if !has_rtl(text) => None,
 		Direction::Ltr => Some(Level::ltr()),
-		Direction::Auto => {
-			Some(if unicode_bidi::get_base_direction_full(text) == unicode_bidi::Direction::Rtl {
-				Level::rtl()
-			} else {
-				Level::ltr()
-			})
-		},
+		Direction::Auto => Some(if stencil_i18n::reads_rtl(text) == Some(true) {
+			Level::rtl()
+		} else {
+			Level::ltr()
+		}),
 	}
 }
 
@@ -236,9 +235,10 @@ mod tests {
 	}
 
 	#[test]
-	fn auto_takes_the_first_strong_character() {
+	fn auto_takes_the_direction_of_the_prose() {
 		assert_eq!(base_level("12 שלום abc", Direction::Auto), Some(Level::rtl()));
 		assert_eq!(base_level("abc שלום", Direction::Auto), Some(Level::ltr()));
 		assert_eq!(base_level("مرحبا", Direction::Auto), Some(Level::rtl()));
+		assert_eq!(base_level("abc שלום עולם", Direction::Auto), Some(Level::rtl()));
 	}
 }

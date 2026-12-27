@@ -1,31 +1,27 @@
-//! Which way Markdown reads: the first strong letter of its prose, taken from
-//! the source tree rather than from what a view draws around it. The reader
-//! and the editor both ask here, so a list hangs its markers on the same side
-//! in either.
+//! Which way Markdown reads: as [`reads_rtl`] finds its first paragraph with
+//! prose, taken from the source tree rather than from what a view draws around
+//! it. The reader and the editor both ask here, so a list hangs its markers on
+//! the same side in either.
 
-use unicode_bidi::{BidiClass, bidi_class};
+use stencil_i18n::reads_rtl;
 
 #[cfg(feature = "editor")]
 use crate::edit::model::{MarkAttrs, MarkType, Node};
 use crate::{Block, Cell, Inline, location};
 
-/// A host using `skip_bare_locations` draws the same locations out of plain
-/// text.
-fn text(s: &str, bare: bool) -> Option<bool> {
+/// Appends the prose of `s` to `out`. A host using `skip_bare_locations` draws
+/// the same locations out of plain text: a `bare` one becomes a space.
+fn text(s: &str, bare: bool, out: &mut String) {
 	let mut at = 0;
-	while at < s.len() {
+	while let Some(c) = s[at..].chars().next() {
 		if bare && let Some((_, end)) = location::bare(s, at) {
+			out.push(' ');
 			at = end;
 			continue;
 		}
-		let c = s[at..].chars().next()?;
-		match bidi_class(c) {
-			BidiClass::L => return Some(false),
-			BidiClass::R | BidiClass::AL => return Some(true),
-			_ => at += c.len_utf8(),
-		}
+		out.push(c);
+		at += c.len_utf8();
 	}
-	None
 }
 
 /// Whether `block`'s prose reads right to left; `None` when it has none.
@@ -55,24 +51,32 @@ pub fn block(block: &Block<'_>) -> Option<bool> {
 
 /// Whether the prose of `content` reads right to left.
 fn inlines(content: &[Inline<'_>]) -> Option<bool> {
-	content.iter().find_map(|inline| match inline {
-		Inline::Text(t) => text(t, true),
-		// A bare file location draws as code does.
-		Inline::Link { content, internal: true, .. }
-			if matches!(content.as_slice(), [Inline::Text(t)] if location(t).is_some()) =>
-		{
-			None
-		},
-		Inline::Link { content, .. } => match content.as_slice() {
-			[Inline::Text(t)] => text(t, false),
-			_ => inlines(content),
-		},
-		Inline::Note { content, .. }
-		| Inline::Strong(content)
-		| Inline::Em(content)
-		| Inline::Del(content) => inlines(content),
-		_ => None,
-	})
+	let mut text = String::new();
+	prose(content, &mut text);
+	reads_rtl(&text)
+}
+
+/// Appends the prose of `content` to `out`, a space for what is none.
+fn prose(content: &[Inline<'_>], out: &mut String) {
+	for inline in content {
+		match inline {
+			Inline::Text(t) => text(t, true, out),
+			// A bare file location draws as code does.
+			Inline::Link { content, internal: true, .. } if matches!(content.as_slice(), [Inline::Text(t)] if location(t).is_some()) =>
+			{
+				out.push(' ');
+			},
+			Inline::Link { content, .. } => match content.as_slice() {
+				[Inline::Text(t)] => text(t, false, out),
+				_ => prose(content, out),
+			},
+			Inline::Note { content, .. }
+			| Inline::Strong(content)
+			| Inline::Em(content)
+			| Inline::Del(content) => prose(content, out),
+			_ => out.push(' '),
+		}
+	}
 }
 
 /// The editor keeps a bare location as text with a link mark, not a code mark.
@@ -93,8 +97,25 @@ pub fn linked_location(node: &Node) -> bool {
 /// it has none.
 #[cfg(feature = "editor")]
 pub fn node(node: &Node) -> Option<bool> {
-	if node.kind().is_code() || node.marks().has(MarkType::Code) || linked_location(node) {
+	if node.kind().is_code() {
 		return None;
 	}
-	text(node.text_str(), false).or_else(|| node.content().iter().find_map(self::node))
+	if !node.is_textblock() {
+		return node.content().iter().find_map(self::node);
+	}
+	let mut text = String::new();
+	for inline in node.content().iter() {
+		if inline.is_text()
+			&& !inline
+				.marks()
+				.iter()
+				.any(|mark| mark.kind == MarkType::Code)
+			&& !linked_location(inline)
+		{
+			text.push_str(inline.text_str());
+		} else {
+			text.push(' ');
+		}
+	}
+	reads_rtl(&text)
 }

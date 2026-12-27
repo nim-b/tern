@@ -8379,6 +8379,7 @@ dependencies = [
  "thiserror 2.0.21",
  "toml",
  "tracing",
+ "unicode-bidi",
 ]
 
 [[package]]
@@ -8539,7 +8540,6 @@ dependencies = [
  "stencil-ui",
  "thiserror 2.0.21",
  "tracing",
- "unicode-bidi",
  "web-time",
  "xutf",
 ]

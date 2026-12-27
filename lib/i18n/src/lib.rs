@@ -10,6 +10,7 @@ pub mod format;
 pub mod locale;
 pub mod parse;
 pub mod plural;
+mod prose;
 pub mod state;
 
 pub use bundle::Bundle;
@@ -30,6 +31,7 @@ pub use parse::{
 	parse_toml_entries,
 };
 pub use plural::{PluralCategory, PluralOperands, cardinal, ordinal};
+pub use prose::reads_rtl;
 #[cfg(not(target_arch = "wasm32"))]
 pub use state::load_overlay_dir;
 pub use state::{

@@ -2000,6 +2000,7 @@ fn list_direction_comes_from_its_prose() {
 	assert!(rtl("- `f474651040` שלום."));
 	assert!(rtl("1. ```sh\n   ls\n   ```\n\n   שלום."));
 	assert!(rtl("- src/a.rs:4 שלום"));
+	assert!(rtl("- Ollama **שלום** עולם"), "a leading name does not decide");
 	assert!(!rtl("- abc שלום"));
 	assert!(!rtl("- `שלום` 12"));
 }
