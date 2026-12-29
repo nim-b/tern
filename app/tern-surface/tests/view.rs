@@ -6519,6 +6519,16 @@ fn the_expand_button_shows_once_the_draft_runs_past_a_line() {
 		pane.sync();
 		assert!(shown(&pane), "shown past a line: {text:.20}");
 	}
+
+	for (text, left) in [("سلام دنیا\nsecond", true), ("first\nسلام دنیا", false)] {
+		pane.frame(json!([["set", "ed", {"text": text}]]));
+		pane.sync();
+		let button = pane.app.ui.rect(button(&pane).expect("drawn")).raw();
+		let field = pane.app.ui.query_all(".sf-ed-text").expect("selector")[0];
+		let field = pane.app.ui.rect(field).raw();
+		let at_left = button.x + button.w * 0.5 < field.x + field.w * 0.5;
+		assert_eq!(at_left, left, "off the start of the first line: {text}");
+	}
 	pane.view.take();
 	pane.click(button(&pane).expect("drawn"));
 	assert!(

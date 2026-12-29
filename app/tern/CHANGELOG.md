@@ -17,7 +17,7 @@ versions (`src/changelog.rs`).
 
 - Persian, Arabic and Hebrew showed letters in reverse order in terminals; each row now reads in the right order, and copying it still gives the text as printed
 - Questions agents ask in Persian, Arabic or Hebrew read from the left; their text and options now start from the right, and each side of a line in two languages keeps its own punctuation
-- Drafts in Persian, Arabic or Hebrew read from the left in the composer; each line now starts from the side it reads from, and commands and paths in it keep their order
+- Drafts in Persian, Arabic or Hebrew read from the left in the composer; each line now starts from the side it reads from, commands and paths in it keep their order, and the button that opens the draft in the editor stays off its first words
 
 ## 1.0.8
 

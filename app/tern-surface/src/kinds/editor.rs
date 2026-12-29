@@ -2419,6 +2419,16 @@ pub fn multiline(ui: &Document, m: &Mounted) -> bool {
 	line > 0.0 && ui.box_size(flow).h > 1.5 * line
 }
 
+/// Whether the first line of editor `m`'s text, as last drawn, starts from the
+/// right.
+pub fn starts_right(m: &Mounted) -> bool {
+	m.get::<Ed>()
+		.and_then(|ed| ed.drawn.as_ref())
+		.and_then(|d| d.text.lines().next())
+		.and_then(stencil_i18n::reads_rtl)
+		== Some(true)
+}
+
 /// The `edit` event (`docs/src/protocol/input.md`): replace `from..to` of
 /// `text` with `with` and put
 /// the caret at `cursor`; `len` lets the program drop it when its text has

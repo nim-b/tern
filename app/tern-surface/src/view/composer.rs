@@ -943,17 +943,20 @@ fn expand_host(cx: &Cx<'_>) -> Option<NodeId> {
 }
 
 /// Shows the expand button ([`sync_expand`]) while the composer's draft runs
-/// past a line as laid out ([`kinds::editor::multiline`]). True when that
-/// changed.
+/// past a line as laid out ([`kinds::editor::multiline`]), at the left
+/// (`.rtl`) when its first line starts from the right. True when that changed.
 pub(super) fn fit_expand(cx: &mut Cx<'_>) -> bool {
 	let Some(el) = cx.st.composer.expand.filter(|&el| cx.ui.contains(el)) else {
 		return false;
 	};
-	let on = composer_editor(cx.ui, cx.st).is_some_and(|(_, m)| kinds::editor::multiline(cx.ui, m));
-	if cx.ui.has_class(el, "on") == on {
+	let (on, rtl) = composer_editor(cx.ui, cx.st).map_or((false, false), |(_, m)| {
+		(kinds::editor::multiline(cx.ui, m), kinds::editor::starts_right(m))
+	});
+	if cx.ui.has_class(el, "on") == on && cx.ui.has_class(el, "rtl") == rtl {
 		return false;
 	}
 	cx.ui.toggle_class(el, "on", on);
+	cx.ui.toggle_class(el, "rtl", rtl);
 	true
 }
 
